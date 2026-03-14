@@ -1,0 +1,248 @@
+# =============================================================================
+# Prometheus Alert Rules – DevOps Monitoring Sandbox
+# Categories: CPU, Memory, Disk, Network, Services
+# =============================================================================
+
+groups:
+
+  # ── CPU Alerts ─────────────────────────────────────────────────────────────
+  - name: cpu_alerts
+    interval: 30s
+    rules:
+
+      - alert: HighCPUUsage
+        expr: |
+          100 - (avg by(instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 2m
+        labels:
+          severity: warning
+          category: cpu
+        annotations:
+          summary: "High CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | printf \"%.1f\" }}% (threshold: 80%) for 2+ minutes."
+          runbook: "Check top processes: ssh into host and run 'top' or 'htop'"
+
+      - alert: CriticalCPUUsage
+        expr: |
+          100 - (avg by(instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 95
+        for: 1m
+        labels:
+          severity: critical
+          category: cpu
+        annotations:
+          summary: "CRITICAL CPU usage on {{ $labels.instance }}"
+          description: "CPU usage is {{ $value | printf \"%.1f\" }}% (threshold: 95%). Immediate action required."
+          runbook: "Identify runaway process: ps aux --sort=-%cpu | head -20"
+
+      - alert: HighCPUIOWait
+        expr: |
+          avg by(instance) (irate(node_cpu_seconds_total{mode="iowait"}[5m])) * 100 > 20
+        for: 5m
+        labels:
+          severity: warning
+          category: cpu
+        annotations:
+          summary: "High I/O wait on {{ $labels.instance }}"
+          description: "CPU I/O wait is {{ $value | printf \"%.1f\" }}% indicating disk bottleneck."
+
+  # ── Memory Alerts ──────────────────────────────────────────────────────────
+  - name: memory_alerts
+    interval: 30s
+    rules:
+
+      - alert: HighMemoryUsage
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 2m
+        labels:
+          severity: warning
+          category: memory
+        annotations:
+          summary: "High memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value | printf \"%.1f\" }}% (threshold: 85%)."
+          runbook: "Check memory consumers: ps aux --sort=-%mem | head -20"
+
+      - alert: CriticalMemoryUsage
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 95
+        for: 1m
+        labels:
+          severity: critical
+          category: memory
+        annotations:
+          summary: "CRITICAL memory usage on {{ $labels.instance }}"
+          description: "Memory usage is {{ $value | printf \"%.1f\" }}%. System may become unresponsive."
+
+      - alert: HighSwapUsage
+        expr: |
+          (1 - (node_memory_SwapFree_bytes / node_memory_SwapTotal_bytes)) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: memory
+        annotations:
+          summary: "High swap usage on {{ $labels.instance }}"
+          description: "Swap usage is {{ $value | printf \"%.1f\" }}%. Check for memory pressure."
+
+  # ── Disk Alerts ────────────────────────────────────────────────────────────
+  - name: disk_alerts
+    interval: 60s
+    rules:
+
+      - alert: DiskSpaceWarning
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} /
+                node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"})) * 100 > 75
+        for: 5m
+        labels:
+          severity: warning
+          category: disk
+        annotations:
+          summary: "Disk space warning on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Filesystem {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full."
+          runbook: "Run: df -h && du -sh /* 2>/dev/null | sort -rh | head -20"
+
+      - alert: DiskSpaceCritical
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} /
+                node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"})) * 100 > 90
+        for: 2m
+        labels:
+          severity: critical
+          category: disk
+        annotations:
+          summary: "CRITICAL disk space on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Filesystem {{ $labels.mountpoint }} is {{ $value | printf \"%.1f\" }}% full. Immediate cleanup needed."
+
+      - alert: DiskWillFillIn24h
+        expr: |
+          predict_linear(
+            node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h], 24*3600
+          ) < 0
+        for: 30m
+        labels:
+          severity: warning
+          category: disk
+        annotations:
+          summary: "Disk will fill in 24h on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Based on current growth rate, {{ $labels.mountpoint }} will be full within 24 hours."
+
+      - alert: HighDiskIOUtilization
+        expr: |
+          rate(node_disk_io_time_seconds_total[5m]) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: disk
+        annotations:
+          summary: "High disk I/O utilization on {{ $labels.instance }}"
+          description: "Disk {{ $labels.device }} I/O utilization is {{ $value | printf \"%.1f\" }}%."
+
+  # ── Network Alerts ─────────────────────────────────────────────────────────
+  - name: network_alerts
+    interval: 30s
+    rules:
+
+      - alert: HighNetworkReceive
+        expr: |
+          rate(node_network_receive_bytes_total{device!~"lo|veth.*|br-.*|docker.*"}[5m]) / 1024 / 1024 > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: network
+        annotations:
+          summary: "High network receive on {{ $labels.instance }}"
+          description: "Network receive on {{ $labels.device }} is {{ $value | printf \"%.1f\" }} MB/s."
+
+      - alert: NetworkInterfaceDown
+        expr: |
+          node_network_up{device!~"lo|veth.*|br-.*|docker.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: network
+        annotations:
+          summary: "Network interface down on {{ $labels.instance }}"
+          description: "Network interface {{ $labels.device }} is down."
+
+  # ── Service Health Alerts ──────────────────────────────────────────────────
+  - name: service_alerts
+    interval: 30s
+    rules:
+
+      - alert: PrometheusDown
+        expr: up{job="prometheus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: service
+        annotations:
+          summary: "Prometheus is DOWN"
+          description: "Prometheus scrape target {{ $labels.instance }} is unreachable."
+
+      - alert: NodeExporterDown
+        expr: up{job="node_exporter"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: service
+        annotations:
+          summary: "Node Exporter is DOWN on {{ $labels.instance }}"
+          description: "Cannot collect host metrics. Node Exporter unreachable."
+
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: service
+        annotations:
+          summary: "Alertmanager is DOWN"
+          description: "Alert routing is broken. Alertmanager is unreachable."
+
+      - alert: GrafanaDown
+        expr: up{job="grafana"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          category: service
+        annotations:
+          summary: "Grafana is DOWN"
+          description: "Grafana dashboard is unreachable."
+
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: service
+        annotations:
+          summary: "Instance {{ $labels.instance }} is DOWN"
+          description: "{{ $labels.job }} target {{ $labels.instance }} has been down for 2+ minutes."
+
+  # ── System Load Alerts ─────────────────────────────────────────────────────
+  - name: system_load_alerts
+    interval: 60s
+    rules:
+
+      - alert: HighSystemLoad
+        expr: |
+          node_load1 > on(instance) (count by(instance) (node_cpu_seconds_total{mode="idle"}) * 2)
+        for: 5m
+        labels:
+          severity: warning
+          category: system
+        annotations:
+          summary: "High system load on {{ $labels.instance }}"
+          description: "System load (1m) of {{ $value | printf \"%.2f\" }} exceeds 2x CPU count."
+
+      - alert: TooManyOpenFiles
+        expr: |
+          node_filefd_allocated / node_filefd_maximum > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: system
+        annotations:
+          summary: "Too many open file descriptors on {{ $labels.instance }}"
+          description: "{{ $value | printf \"%.1f\" }}% of file descriptors in use."

@@ -1,0 +1,141 @@
+# =============================================================================
+# Alertmanager Configuration – DevOps Monitoring Sandbox
+# =============================================================================
+
+global:
+  # Default SMTP settings (update with real credentials for production)
+  smtp_smarthost: "smtp.gmail.com:587"
+  smtp_from:      "devops-alerts@yourdomain.com"
+  smtp_auth_username: "devops-alerts@yourdomain.com"
+  smtp_auth_password: "YOUR_APP_PASSWORD"
+  smtp_require_tls: true
+
+  # How long an alert is kept in resolved state before removed
+  resolve_timeout: 5m
+
+# ── Templates ─────────────────────────────────────────────────────────────────
+# templates:
+#   - '/etc/alertmanager/templates/*.tmpl'
+
+# ── Route Tree ────────────────────────────────────────────────────────────────
+route:
+  # Default receiver for all alerts
+  receiver: "default-receiver"
+
+  # Group alerts with same labels into single notification
+  group_by: ["alertname", "severity", "category"]
+
+  # Wait to collect alerts into groups
+  group_wait:      30s
+  group_interval:  5m
+  repeat_interval: 1h
+
+  # Sub-routes (more specific routes first)
+  routes:
+
+    # Critical alerts → immediate notification
+    - match:
+        severity: critical
+      receiver: "critical-receiver"
+      group_wait:      10s
+      group_interval:  2m
+      repeat_interval: 30m
+      continue: false
+
+    # Warning alerts → default handling
+    - match:
+        severity: warning
+      receiver: "warning-receiver"
+      group_wait:      1m
+      group_interval:  10m
+      repeat_interval: 2h
+      continue: false
+
+    # CPU-specific routing
+    - match:
+        category: cpu
+      receiver: "cpu-receiver"
+
+    # Disk-specific routing
+    - match:
+        category: disk
+      receiver: "disk-receiver"
+
+    # Service health routing
+    - match:
+        category: service
+      receiver: "service-receiver"
+      group_wait: 10s
+      repeat_interval: 15m
+
+# ── Inhibition Rules ──────────────────────────────────────────────────────────
+inhibit_rules:
+
+  # If critical fires, suppress warning for same target
+  - source_match:
+      severity: critical
+    target_match:
+      severity: warning
+    equal: ["alertname", "instance"]
+
+  # If instance is completely down, suppress all other alerts for it
+  - source_match:
+      alertname: InstanceDown
+    target_match_re:
+      alertname: ".+"
+    equal: ["instance"]
+
+# ── Receivers ─────────────────────────────────────────────────────────────────
+receivers:
+
+  # Default fallback receiver (logs to webhook)
+  - name: "default-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook"
+        send_resolved: true
+        max_alerts: 0
+        # In sandbox mode this just logs — replace with real endpoint
+
+  # Critical alerts
+  - name: "critical-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook/critical"
+        send_resolved: true
+    # Uncomment and configure for real email alerts:
+    # email_configs:
+    #   - to: "oncall@yourteam.com"
+    #     send_resolved: true
+    #     html: "{{ template \"email.default.html\" . }}"
+
+  # Warning alerts
+  - name: "warning-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook/warning"
+        send_resolved: true
+
+  # CPU alerts
+  - name: "cpu-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook/cpu"
+        send_resolved: true
+
+  # Disk alerts
+  - name: "disk-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook/disk"
+        send_resolved: true
+
+  # Service health alerts
+  - name: "service-receiver"
+    webhook_configs:
+      - url: "http://localhost:9094/webhook/service"
+        send_resolved: true
+    # Slack integration example (uncomment with real webhook URL):
+    # slack_configs:
+    #   - api_url: "https://hooks.slack.com/services/XXX/YYY/ZZZ"
+    #     channel: "#alerts"
+    #     username: "Prometheus"
+    #     icon_emoji: ":fire:"
+    #     send_resolved: true
+    #     title: "{{ .CommonAnnotations.summary }}"
+    #     text: "{{ range .Alerts }}{{ .Annotations.description }}\n{{ end }}"
